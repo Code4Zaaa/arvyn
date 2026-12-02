@@ -89,6 +89,9 @@ function ServerReporter.new(options)
 	self.OnNotify = options.OnNotify
 	self.ScriptKey = options.ScriptKey
 	self.IsPrivateFn = options.IsPrivate
+	-- Region = function() -> "Singapore, North West" or nil: this server's Roblox region, sent with every report so a
+	-- hop can pick an event server near its own region (arvyn-api ?region= lists those first).
+	self.RegionFn = options.Region
 	self.RequestFn = options.Request or DefaultRequest()
 	if not self.SignFn then
 		local hash = options.Hash or DefaultHash()
@@ -186,12 +189,19 @@ function ServerReporter:CheckedKeys(includeWitness)
 	return keys
 end
 
+function ServerReporter:GetRegion()
+	if not self.RegionFn then return nil end
+	local ok, region = pcall(self.RegionFn)
+	return ok and type(region) == "string" and region ~= "" and region or nil
+end
+
 function ServerReporter:SendBatch(events, checked)
 	return self:Request("POST", "/spawns/batch", {
 		place_id = game.PlaceId,
 		job_id = game.JobId,
 		player_count = #Players:GetPlayers(),
 		max_players = Players.MaxPlayers,
+		region = self:GetRegion(),
 		events = next(events) and events or nil,
 		checked = checked or self:CheckedKeys(),
 	})
@@ -216,6 +226,8 @@ function ServerReporter:Step(force)
 		end
 	end
 	table.sort(parts)
+	-- the region is learned a few seconds after joining: sending it then is a change too (only with events to report)
+	if #parts > 0 then table.insert(parts, "region=" .. (self:GetRegion() or "")) end
 	local sig = table.concat(parts, "|")
 	local state = self.State
 	if sig == "" and state.Sig == "" then return false end
@@ -278,6 +290,10 @@ function ServerReporter:GetServers(key, opts)
 	local query = { "max_age=" .. tostring(opts.MaxAge or (event and event.MaxAge) or 10) }
 	if not opts.AnyPlace then table.insert(query, "place_id=" .. tostring(opts.PlaceId or game.PlaceId)) end
 	if opts.Item and opts.Item ~= "" then table.insert(query, "item=" .. HttpService:UrlEncode(opts.Item)) end
+	if opts.Limit then table.insert(query, "limit=" .. tostring(math.floor(opts.Limit))) end
+	-- this server's region: the API lists servers of that region first
+	local region = opts.Region ~= false and (opts.Region or self:GetRegion()) or nil
+	if region then table.insert(query, "region=" .. HttpService:UrlEncode(region)) end
 	local ok, data, status = self:Request("GET", "/spawns/" .. key:lower() .. "?" .. table.concat(query, "&"))
 	if not ok or type(data) ~= "table" then return nil, status end
 	local servers, seen = {}, {}
